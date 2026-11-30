@@ -1,4 +1,4 @@
-import os,hmac,hashlib,json,html,logging,base64,gzip,io,asyncio
+import os,hmac,hashlib,json,html,logging,base64,gzip,io,asyncio,sys
 from urllib.parse import parse_qsl
 from datetime import timezone,timedelta,datetime
 from contextlib import asynccontextmanager
@@ -113,11 +113,25 @@ async def lifespan(app):
   await send_database_backup('deploy')
  except Exception:
   logging.exception('Deploy backup Telegramga yuborilmadi')
+ bot_process=None
+ if os.getenv('RUN_BOT_IN_WEB','').strip().lower() in ('1','true','yes','on'):
+  if not BOT_TOKEN: raise RuntimeError('RUN_BOT_IN_WEB yoqilgan, lekin BOT_TOKEN sozlanmagan')
+  logging.info('Borot Telegram bot shu web servis ichida ishga tushirilmoqda')
+  bot_process=await asyncio.create_subprocess_exec(sys.executable,'bot.py',cwd=os.getcwd())
  tasks=[asyncio.create_task(reminder_loop()),asyncio.create_task(rating_loop())]
- yield
- for t in tasks: t.cancel()
- if bot: await bot.session.close()
- if pool: await pool.close()
+ try:
+  yield
+ finally:
+  for t in tasks: t.cancel()
+  await asyncio.gather(*tasks,return_exceptions=True)
+  if bot_process and bot_process.returncode is None:
+   bot_process.terminate()
+   try: await asyncio.wait_for(bot_process.wait(),timeout=15)
+   except asyncio.TimeoutError:
+    bot_process.kill()
+    await bot_process.wait()
+  if bot: await bot.session.close()
+  if pool: await pool.close()
 app=FastAPI(title='Mahalla Murojaat',lifespan=lifespan); app.mount('/static',StaticFiles(directory='static'),name='static')
 @app.get('/')
 async def index(): return FileResponse('static/index.html')
